@@ -380,6 +380,13 @@ label{display:block;font-weight:600;margin-bottom:6px}
 .vt button.gap::before,.vt button.gap::after{content:"";flex:1;border-top:1px dashed var(--dim)}
 .vt button.gap.sel{background:var(--glow);color:var(--glass);font-weight:600;border-radius:5px;margin:4px 0}
 .vt button.gap.sel::before,.vt button.gap.sel::after{border:0}
+.vt button.gap:disabled{opacity:1;cursor:default}
+.tip{margin:0 16px 10px;font-weight:600}
+.sw{width:100%;justify-content:flex-start;text-align:left;gap:14px;padding:12px 14px;margin-top:6px}
+.sw small{display:block;font-weight:400;font-size:15px;color:var(--ink2)}
+.sw i{flex:none;width:50px;height:28px;border-radius:14px;background:#8b8e88;position:relative;transition:background .15s}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .15s}
+.sw[aria-checked=true] i{background:#2c7d4b}.sw[aria-checked=true] i::after{left:25px}
 .foot{padding:14px 16px;padding-bottom:max(14px,env(safe-area-inset-bottom));display:grid;gap:8px}
 .foot button{width:100%}.foot .big{font:700 26px/1.1 var(--head)}
 .year{font:700 110px/1 var(--head);text-align:center;font-variant-numeric:tabular-nums}
@@ -2762,7 +2769,9 @@ const chip=(v,i)=>`<span class="chip t${i}">${esc(v.teams[i].name)} ${v.ok[i]?"�
 function line(v,cls,pick){ // pick: undefined = kan ikke vælges, ellers valgt mellemrum eller null
   const rev=v.phase==="reveal"&&settled===v.key, p=rev?posOf(v.tl,v.song.y):-1; let h="";
   for(let g=0;g<=v.tl.length;g++){
-    if(pick!==undefined)h+=`<button class="gap${pick===g?" sel":""}" data-g="${g}" aria-pressed="${pick===g}">${gapText(v.tl,g)}</button>`;
+    const by=v.taken?v.taken.indexOf(g):-1;
+    if(pick!==undefined&&by>=0)h+=`<button class="gap" disabled><span class="chip t${by}">Taget af ${esc(v.teams[by].name)}</span></button>`;
+    else if(pick!==undefined)h+=`<button class="gap${pick===g?" sel":""}" data-g="${g}" aria-pressed="${pick===g}">${gapText(v.tl,g)}</button>`;
     else{
       const ch=rev?[0,1].filter(i=>v.guess[i]===g).map(i=>chip(v,i)).join(""):"";
       h+=`<div class="gap${ch?" has":""}">${ch}</div>`;
@@ -2792,10 +2801,12 @@ const clockText=()=>left()>0?mmss(left()):"Tiden er gået";
 const reveal_=()=>/reveal/.test(G.phase);
 function pub(){ // det telefonerne må se. Svaret og modstanderens valg sendes først, når det er afsløret
   return {sid:G.sid,seq:G.seq,phase:G.phase,teams:G.teams.map(t=>({name:t.name,pts:t.pts})),tl:G.tl,round:G.round,key:G.sid+G.round,n:G.n,
-    dj:G.dj||0,locked:G.guess.map(x=>x!==null),guess:reveal_()?G.guess:null,ok:reveal_()?G.ok:null,song:reveal_()?G.song:null,winner:G.winner??null};
+    dj:G.dj||0,fast:!!G.fast,taken:G.fast&&G.phase==="guess"?G.guess:null,locked:G.guess.map(x=>x!==null),guess:reveal_()?G.guess:null,ok:reveal_()?G.ok:null,song:reveal_()?G.song:null,winner:G.winner??null};
 }
 function push(){if(net&&G)net.send("down",{...pub(),left:left(),ids:G.teams.map(t=>t.ids)})}
-function save(){G.seq++;store.set("host",G);push();hostDraw()}
+function save(){G.seq++;store.set("host",G);push();hostDraw();
+  if(pickFor!==null){if(!/^(guess|tie)$/.test(G.phase)||G.guess[pickFor]!==null)pickFor=null;else if(G.fast&&G.phase==="guess"&&pickVal===G.guess[1-pickFor])pickVal=null;pickDraw()}}
+const fastBox=t=>`<button class="sw" role="switch" aria-checked="${!!G.fast}" data-do="fast"><i></i><span>Hurtigst først<small>${t}</small></span></button>`;
 function addTeam(name,id){
   name=String(name||"").trim().slice(0,24);if(!name)return;
   let t=G.teams.find(t=>t.name.toLowerCase()===name.toLowerCase());
@@ -2810,6 +2821,7 @@ function fromPhone(m){
 function lock(i,v){
   if(G.guess[i]!==null||!Number.isInteger(v))return;
   if(G.phase==="guess"?(v<0||v>G.tl.length):G.phase==="tie"?(v<FIRST||v>LAST):true)return;
+  if(G.fast&&G.phase==="guess"&&G.guess[1-i]===v)return push();
   G.guess[i]=v;save();
 }
 function draw_(){
@@ -2891,7 +2903,7 @@ function hostDraw(){
     <div class="row"><button class="primary" data-do="go">${stop?"Se resultatet":"Næste sang"}</button></div></div>`;
   }else L=`<h2 style="font-size:clamp(48px,7vw,84px)">${G.winner<0?"Uafgjort":esc(G.teams[G.winner].name)+" vinder"}</h2><p>I spillede ${G.n} ${G.n===1?"sang":"sange"}.</p><div class="row"><button class="primary" data-do="again">Spil igen med samme hold</button><button data-do="quit">Luk spillet</button></div>`;
   const old=$(".tl"),sx=old?old.scrollLeft:0;
-  app.innerHTML=head+`<div class="glass">${dial(v)}${line(v,"tl")}</div><main class="panel"><div>${L}</div><div>${teamBox(0)}${teamBox(1)}</div></main>`;
+  app.innerHTML=head+`<div class="glass">${dial(v)}${line(v,"tl")}</div><main class="panel"><div>${L}</div><div>${teamBox(0)}${teamBox(1)}${G.phase==="guess"?fastBox("Kun ét hold kan tage hvert mellemrum. Gælder denne sang."):G.phase==="reveal"&&settled===v.key&&!mustStop()?fastBox("Kun ét hold kan tage hvert mellemrum. Gælder næste sang."):""}</div></main>`;
   const tl=$(".tl");tl.scrollLeft=sx;const nw=$(".tl .new");if(nw)tl.scrollLeft=nw.offsetLeft-tl.clientWidth/2;
   sweep(v,app);
 }
@@ -2909,7 +2921,7 @@ function chooser(v,val,act){
 }
 
 /* ================= HOLD (telefon) ================= */
-let P=null, S=null, sel=null, pend=null, seen=0, last="";
+let note="", P=null, S=null, sel=null, pend=null, seen=0, last="";
 function player(p){
   P=p;store.set("player",p);stayAwake();
   net=connect(P.code,"down",fromHost,s=>{online=s;if(s)hello();phoneDraw()});
@@ -2922,8 +2934,10 @@ function fromHost(m){
   if(!Array.isArray(m.tl)||!Array.isArray(m.teams))return;
   if(S&&m.sid===S.sid&&m.seq<S.seq)return;
   seen=Date.now();
-  if(!S||S.round!==m.round||S.phase!==m.phase&&/^(guess|tie)$/.test(m.phase)||S.sid!==m.sid){sel=null;pend=null}
+  if(!S||S.round!==m.round||S.phase!==m.phase&&/^(guess|tie)$/.test(m.phase)||S.sid!==m.sid){sel=null;pend=null;note=""}
   S=m;const i=me();if(i>=0&&S.locked[i])pend=null;
+  const o=i>=0&&!S.locked[i]&&S.taken?S.taken[1-i]:null;
+  if(o!==null&&(pend?pend.v===o:sel===o)){pend=null;sel=null;note=S.teams[1-i].name+" var hurtigst. Vælg et andet mellemrum."}
   phoneDraw();
 }
 function phoneDraw(){
@@ -2942,6 +2956,7 @@ function phoneDraw(){
     if(S.phase==="tie"&&sel===null)sel=START_YEAR;
     b=`<div class="glass">${dial(S)}</div>`+chooser(S,sel,"lock");
     if(S.dj===i)b=`<p style="padding:0 16px 10px">DJ'en kommer fra jeres hold og må ikke hjælpe.</p>`+b;
+    if(S.fast&&S.phase==="guess")b=`<p class="tip${note?" err":""}" role="status">${note?esc(note):"Hurtigst først! Kun ét hold kan tage hvert mellemrum."}</p>`+b;
   }else if(gs)b=`<div class="glass">${dial(S)}</div>${line(S,"vt glass")}<div class="foot"><div class="big">${pend?"Sender svaret ...":"Svaret er låst"}</div><p>${S.locked[1-i]?"Venter på, at DJ'en viser svaret.":"Venter på "+esc(S.teams[1-i].name)+"."}</p></div>`;
   else if(/reveal/.test(S.phase)&&settled!==S.key)b=`<div class="glass">${dial(S)}</div>${line(S,"vt glass")}<div class="foot"><div class="big">Svaret er ...</div></div>`;
   else if(S.phase==="reveal")b=`<div class="glass">${dial(S)}</div><div class="fade" style="flex:1;min-height:0;display:flex;flex-direction:column">${line(S,"vt glass")}<div class="foot"><div class="big">${S.ok[i]?"Rigtigt! 1 point":S.guess[i]===null?"I nåede ikke at svare":"Forkert mellemrum"}</div><p>${esc(S.song.t)} er fra ${S.song.y}.</p></div></div>`;
@@ -2966,7 +2981,7 @@ const curY=()=>G?pickVal:sel;
 const fresh=()=>location.href=location.href.split(/[?#]/)[0]+(qs.get("broker")?"?broker="+encodeURIComponent(qs.get("broker")):"");
 const DO={
   host(){host()},resume(){host(store.get("host"))},start,reveal,go,
-  show(){show=!show;hostDraw()},skip(){next(G.phase)},
+  show(){show=!show;hostDraw()},fast(){G.fast=!G.fast;save();$(".sw")?.focus()},skip(){next(G.phase)},
   askend(){askEnd=true;hostDraw()},noend(){askEnd=false;hostDraw()},
   end(){if(G.phase==="reveal")G.tl.splice(posOf(G.tl,G.song.y),0,G.song);const [a,b]=G.teams;G.winner=a.pts===b.pts?-1:a.pts>b.pts?0:1;G.phase="end";askEnd=false;save()},
   askreveal(){askReveal=true;hostDraw()},noreveal(){askReveal=false;hostDraw()},
@@ -2979,7 +2994,7 @@ const DO={
   ym(){setY(curY()-1)},yp(){setY(curY()+1)}
 };
 document.addEventListener("click",e=>{
-  const g=e.target.closest("button.gap");if(g){if(G){pickVal=+g.dataset.g;pickDraw()}else{sel=+g.dataset.g;phoneDraw()}return}
+  const g=e.target.closest("button.gap");if(g){if(G){pickVal=+g.dataset.g;pickDraw()}else{sel=+g.dataset.g;note="";phoneDraw()}return}
   const b=e.target.closest("[data-do]");if(b&&!b.disabled)DO[b.dataset.do](b);
 });
 document.addEventListener("input",e=>{if(e.target.id==="yr")setY(+e.target.value)});
